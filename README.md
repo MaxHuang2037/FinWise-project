@@ -2,6 +2,8 @@
 
 FinWise is an AI-powered financial assistant that helps with decisions related to Mutual Funds and ETF (current scope). Users are entitled to build a portfolio that will help the AI provide precise and timely investment instructions (ex. Stock / funds to invest in)
 
+Website: https://finwise-frontend-7qbw.onrender.com/
+
 ## Downloading
 
 If you're viewing this repository on GitHub, press the green **Code** button (near the top right).
