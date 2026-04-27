@@ -1,0 +1,135 @@
+name: CI pipeline
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+
+jobs:
+  # --- 1. CODE QUALITY CHECKS (LINTING) ---
+  lint-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: client/package-lock.json
+      - name: Lint Client
+        run: |
+          cd client
+          npm ci
+          npm run lint
+
+  lint-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+      - name: Lint Server
+        run: |
+          cd server
+          npm ci
+          npm run lint
+
+  # --- 2. UNIT TESTING (every push + every PR, any branch) ---
+  test-frontend:
+    if: github.base_ref == 'main' || github.ref == 'refs/heads/main'|| github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: client/package-lock.json
+      - name: Test Client
+        env:
+          VITE_SERVER_URL_DEVELOPMENT: http://localhost:9000
+        run: |
+          cd client
+          npm ci
+          npm run test:unit
+
+  test-backend:
+    if: github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+      - name: Test Server
+        run: |
+          cd server
+          npm ci
+          npm run test:unit
+
+  # --- 3. SECURITY SCAN (every push, any branch — gates docker below) ---
+  security-frontend:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Frontend Security Audit
+        run: |
+          cd client
+          npm audit --audit-level=moderate --omit=dev
+
+  security-backend:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Backend Security Audit
+        run: |
+          cd server
+          npm audit --audit-level=moderate --omit=dev
+
+  # --- 4. CONTAINER BUILD (only on main) ---
+  docker-build-push:
+    needs: [lint-frontend, lint-backend, test-frontend, test-backend, security-frontend, security-backend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./client
+          file: ./client/Dockerfile
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/finwise-frontend:latest
+          build-args: |
+            VITE_OAUTH_CLIENT_ID=${{ secrets.VITE_OAUTH_CLIENT_ID }}
+            VITE_SERVER_URL=${{ secrets.VITE_SERVER_URL }}
+            VITE_CHAT_RESPONSE_MODE=${{ secrets.VITE_CHAT_RESPONSE_MODE }}
+            VITE_CANARY_CLIENT_URL=${{ secrets.VITE_CANARY_CLIENT_URL }}
+            VITE_CANARY_SERVER_URL=${{ secrets.VITE_CANARY_SERVER_URL }}
+            MODE=${{ secrets.MODE }}
+
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: ./server/Dockerfile
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/finwise-backend:latest
